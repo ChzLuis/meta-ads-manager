@@ -137,67 +137,42 @@ app.use(express.json());
 // Health check (útil para el hosting)
 app.get('/', (_req, res) => res.json({ ok: true, service: 'meta-ads-mcp' }));
 
-// Transportes activos por sesión (para mantener el handshake entre requests)
-const transports = {};
-
-// Endpoint MCP (esta es la ruta que pegarás en Claude.ai: https://.../mcp)
+// Endpoint MCP en modo STATELESS (sin sesiones, respuestas JSON directas).
+// Esto evita las respuestas SSE de larga duración que el proxy de Render
+// (y otros hosts) cortan con 502. Cada request es autocontenido y compatible
+// con Claude.ai.
 app.post('/mcp', async (req, res) => {
   if (!isAuthorized(req)) {
     return res.status(401).json({ error: 'unauthorized' });
   }
   try {
-    const sessionId = req.headers['mcp-session-id'];
-    let transport;
-
-    if (sessionId && transports[sessionId]) {
-      // Sesión ya existente
-      transport = transports[sessionId];
-    } else if (!sessionId && isInitialize(req.body)) {
-      // Nueva sesión: se crea en el request 'initialize'
-      transport = new StreamableHTTPServerTransport({
-        sessionIdGenerator: () => randomUUID(),
-        onsessioninitialized: (sid) => {
-          transports[sid] = transport;
-        },
-      });
-      transport.onclose = () => {
-        if (transport.sessionId) delete transports[transport.sessionId];
-      };
-      const server = buildServer();
-      await server.connect(transport);
-    } else {
-      return res.status(400).json({
-        jsonrpc: '2.0',
-        error: { code: -32000, message: 'Bad Request: sesión no encontrada' },
-        id: null,
-      });
-    }
-
+    const server = buildServer();
+    const transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: undefined, // stateless: sin manejo de sesión
+      enableJsonResponse: true,      // devuelve JSON en vez de stream SSE
+    });
+    res.on('close', () => {
+      transport.close();
+      server.close();
+    });
+    await server.connect(transport);
     await transport.handleRequest(req, res, req.body);
   } catch (err) {
     console.error('MCP error:', err);
     if (!res.headersSent) {
-      res.status(500).json({ error: String(err.message || err) });
+      res.status(500).json({
+        jsonrpc: '2.0',
+        error: { code: -32603, message: String(err.message || err) },
+        id: null,
+      });
     }
   }
 });
 
-// GET y DELETE para el manejo de sesión del transporte Streamable HTTP
-async function handleSession(req, res) {
-  if (!isAuthorized(req)) return res.status(401).json({ error: 'unauthorized' });
-  const sessionId = req.headers['mcp-session-id'];
-  if (!sessionId || !transports[sessionId]) {
-    return res.status(400).send('Sesión inválida o faltante');
-  }
-  await transports[sessionId].handleRequest(req, res);
-}
-app.get('/mcp', handleSession);
-app.delete('/mcp', handleSession);
-
-function isInitialize(body) {
-  if (Array.isArray(body)) return body.some((m) => m?.method === 'initialize');
-  return body?.method === 'initialize';
-}
+// En modo stateless no hay GET/DELETE de sesión que atender.
+app.get('/mcp', (_req, res) =>
+  res.status(405).json({ error: 'Method Not Allowed (stateless mode)' }),
+);
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
