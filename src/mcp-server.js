@@ -48,6 +48,13 @@ function buildServer() {
   });
 
   server.tool(
+    'ping',
+    'Herramienta de diagnóstico: responde sin llamar a Meta.',
+    {},
+    async () => json({ ok: true, time: new Date().toISOString() }),
+  );
+
+  server.tool(
     'list_ad_accounts',
     'Lista todas las cuentas publicitarias de Meta a las que tienes acceso.',
     {},
@@ -151,12 +158,13 @@ app.post('/mcp', async (req, res) => {
       sessionIdGenerator: undefined, // stateless: sin manejo de sesión
       enableJsonResponse: true,      // devuelve JSON en vez de stream SSE
     });
-    res.on('close', () => {
+    await server.connect(transport);
+    await transport.handleRequest(req, res, req.body);
+    // Limpieza SOLO después de que la respuesta terminó de escribirse.
+    res.on('finish', () => {
       transport.close();
       server.close();
     });
-    await server.connect(transport);
-    await transport.handleRequest(req, res, req.body);
   } catch (err) {
     console.error('MCP error:', err);
     if (!res.headersSent) {
