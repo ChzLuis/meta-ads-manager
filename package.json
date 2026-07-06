@@ -1,0 +1,20 @@
+{
+  "name": "meta-ads-manager",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Matias — Meta Ads Manager personal desde la terminal",
+  "main": "src/cli.js",
+  "scripts": {
+    "start": "node src/mcp-server.js",
+    "cli": "node src/cli.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "dotenv": "^16.4.5",
+    "express": "^4.22.2",
+    "zod": "^3.25.76"
+  }
+}
